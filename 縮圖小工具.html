@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>照片縮小工具</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f6fb; color: #1f2937; font: 17px/1.6 system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+    main { max-width: 480px; margin: 0 auto; padding: 20px 14px 40px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .hint { color: #6b7280; font-size: 15px; margin: 0 0 14px; }
+    .card { background: #fff; border-radius: 16px; padding: 16px; margin-top: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .pick { display: block; text-align: center; padding: 18px; border: 2px dashed #4f46e5; border-radius: 14px; color: #4f46e5; font-weight: 700; cursor: pointer; }
+    .pick input { display: none; }
+    .options label { display: block; padding: 6px 0; }
+    .preview { display: block; max-width: 100%; margin: 0 auto; border-radius: 12px; background: #e5e7eb; }
+    .info { text-align: center; color: #6b7280; margin-top: 8px; font-size: 15px; }
+    .error { color: #dc2626; font-weight: 600; text-align: center; }
+    #downloadBtn { display: block; width: 100%; margin-top: 12px; height: 48px; border: none; border-radius: 12px; background: #4f46e5; color: #fff; font-size: 17px; font-weight: 700; }
+    #downloadBtn:disabled { opacity: .35; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>照片縮小工具</h1>
+  <p class="hint">照片只在你的瀏覽器裡處理，不會傳到網路上。</p>
+
+  <div class="card">
+    <label class="pick">
+      📷 選一張照片
+      <input id="fileInput" type="file" accept="image/*">
+    </label>
+    <div class="options">
+      <label><input type="radio" name="mode" value="square" checked> 切成正方形（放大頭貼最好看）</label>
+      <label><input type="radio" name="mode" value="keep"> 保持原本的形狀</label>
+      <label>檔名（只能用英文和數字）：<input id="nameInput" type="text" value="photo" maxlength="20" autocapitalize="none" style="width:7em;height:36px;padding:0 8px;border:1px solid #d1d5db;border-radius:8px;font-size:16px"> .jpg</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <p id="message" class="error" hidden></p>
+    <canvas id="preview" class="preview" width="300" height="300"></canvas>
+    <p id="info" class="info">還沒選照片</p>
+    <button id="downloadBtn" type="button" disabled>下載 photo.jpg</button>
+  </div>
+</main>
+
+<script>
+/* 做法：
+   1. 用 <input type="file"> 讀到照片
+   2. 把照片畫到 <canvas> 上，同時縮小（這一步最重要）
+   3. 用 canvas.toBlob 變成小小的 JPG，給你下載 */
+
+const MAX_SIZE = 800;          // 最長的一邊最多幾像素（想要更清楚就改大，檔案也會變大）
+const QUALITY = 0.85;          // JPG 品質 0～1
+
+const fileInput = document.getElementById("fileInput");
+const canvas = document.getElementById("preview");
+const ctx = canvas.getContext("2d");
+const info = document.getElementById("info");
+const message = document.getElementById("message");
+const downloadBtn = document.getElementById("downloadBtn");
+
+let currentImage = null;       // 目前選的照片
+let resultBlob = null;         // 縮好的結果
+
+const nameInput = document.getElementById("nameInput");
+
+function currentName() {                           // 例如 photo.jpg、hobby.jpg（只留英文、數字）
+  const base = nameInput.value.replace(/[^A-Za-z0-9_-]/g, "") || "photo";
+  return base + ".jpg";
+}
+function updateButton() { downloadBtn.textContent = "下載 " + currentName(); }
+nameInput.addEventListener("input", updateButton);
+updateButton();
+
+fileInput.addEventListener("change", loadPhoto);
+document.querySelectorAll("input[name=mode]").forEach(function (r) {
+  r.addEventListener("change", draw);
+});
+downloadBtn.addEventListener("click", download);
+
+function loadPhoto() {
+  const file = fileInput.files[0];
+  if (!file) return;
+
+  message.hidden = true;
+  downloadBtn.disabled = true;
+  const img = new Image();
+  img.onload = function () {
+    currentImage = img;
+    draw();
+  };
+  img.onerror = function () {                       // 例如 iPhone 的 HEIC 格式，電腦瀏覽器打不開
+    currentImage = null;
+    resultBlob = null;
+    downloadBtn.disabled = true;
+    message.textContent = "這張照片打不開。請換一張 JPG 或 PNG 的照片試試。";
+    message.hidden = false;
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+function draw() {
+  if (!currentImage) return;
+  downloadBtn.disabled = true;                      // 還在處理時，先不能下載
+  const mode = document.querySelector("input[name=mode]:checked").value;
+  const w = currentImage.naturalWidth;
+  const h = currentImage.naturalHeight;
+
+  let sx = 0, sy = 0, sw = w, sh = h;               // 要從原圖拿哪一塊
+  if (mode === "square") {
+    const side = Math.min(w, h);                    // 取中間最大的正方形
+    sx = (w - side) / 2;
+    sy = (h - side) / 2;
+    sw = side;
+    sh = side;
+  }
+
+  const scale = Math.min(1, MAX_SIZE / Math.max(sw, sh));   // 太大才縮，不放大
+  canvas.width = Math.round(sw * scale);
+  canvas.height = Math.round(sh * scale);
+  ctx.drawImage(currentImage, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+  canvas.toBlob(function (blob) {
+    resultBlob = blob;
+    const kb = Math.round(blob.size / 1024);
+    info.textContent = "原本 " + w + "×" + h + " → 現在 " + canvas.width + "×" + canvas.height + "，大約 " + kb + " KB";
+    downloadBtn.disabled = false;
+  }, "image/jpeg", QUALITY);
+}
+
+function download() {
+  if (!resultBlob) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(resultBlob);
+  a.download = currentName();
+  a.click();
+}
+</script>
+</body>
+</html>
